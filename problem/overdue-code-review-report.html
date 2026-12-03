@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>逾期提醒模块代码审查报告</title>
+  <style>
+    :root {
+      --navy: #182b49;
+      --navy-light: #243c60;
+      --ink: #1f2937;
+      --muted: #64748b;
+      --line: #e2e8f0;
+      --surface: #ffffff;
+      --background: #f4f7fb;
+      --high: #dc2626;
+      --high-bg: #fef2f2;
+      --medium: #d97706;
+      --medium-bg: #fffbeb;
+      --low: #2563eb;
+      --low-bg: #eff6ff;
+      --resolved: #15803d;
+      --resolved-bg: #f0fdf4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--background);
+      font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+      line-height: 1.65;
+    }
+    .hero {
+      color: #fff;
+      background: linear-gradient(135deg, var(--navy), var(--navy-light));
+      padding: 38px 24px 34px;
+    }
+    .hero-inner, main { width: min(1180px, calc(100% - 40px)); margin: 0 auto; }
+    .eyebrow { margin: 0 0 8px; color: #facc15; font-size: 13px; letter-spacing: 2px; }
+    h1 { margin: 0 0 12px; font-size: clamp(25px, 4vw, 36px); line-height: 1.25; }
+    .subtitle { margin: 0; color: #cbd5e1; font-size: 15px; }
+    .meta {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 26px;
+      padding-top: 22px;
+      border-top: 1px solid rgba(255, 255, 255, .16);
+    }
+    .meta span { display: block; color: #94a3b8; font-size: 12px; }
+    .meta strong { display: block; margin-top: 3px; color: #f8fafc; font-size: 14px; font-weight: 500; }
+    main { padding: 28px 0 48px; }
+    .summary {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .summary-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-top: 4px solid var(--navy-light);
+      border-radius: 10px;
+      padding: 16px 18px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, .04);
+    }
+    .summary-card.high { border-top-color: var(--high); }
+    .summary-card.medium { border-top-color: var(--medium); }
+    .summary-card.low { border-top-color: var(--low); }
+    .summary-card strong { display: block; font-size: 28px; line-height: 1.2; }
+    .summary-card.high strong { color: var(--high); }
+    .summary-card.medium strong { color: var(--medium); }
+    .summary-card.low strong { color: var(--low); }
+    .summary-card span { color: var(--muted); font-size: 13px; }
+    .scope {
+      margin-bottom: 22px;
+      padding: 18px 20px;
+      background: #eef4ff;
+      border-left: 4px solid #4f72b8;
+      border-radius: 8px;
+      color: #334155;
+      font-size: 14px;
+    }
+    .scope strong { color: #1e3a5f; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 0 18px;
+    }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+    .filter-button {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: #fff;
+      color: #475569;
+      padding: 7px 15px;
+      cursor: pointer;
+      font: inherit;
+      font-size: 13px;
+    }
+    .filter-button:hover, .filter-button.active { color: #fff; background: var(--navy-light); border-color: var(--navy-light); }
+    .search {
+      width: min(340px, 100%);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      padding: 9px 12px;
+      color: var(--ink);
+      font: inherit;
+      font-size: 13px;
+      outline: none;
+    }
+    .search:focus { border-color: #7894c2; box-shadow: 0 0 0 3px rgba(120, 148, 194, .16); }
+    .section-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin: 28px 0 12px;
+      font-size: 20px;
+    }
+    .section-title::before { content: ""; width: 5px; height: 22px; border-radius: 3px; background: currentColor; }
+    .section-title.high { color: var(--high); }
+    .section-title.medium { color: var(--medium); }
+    .section-title.low { color: var(--low); }
+    .issue {
+      margin-bottom: 13px;
+      overflow: hidden;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-left: 5px solid;
+      border-radius: 10px;
+      box-shadow: 0 3px 12px rgba(15, 23, 42, .035);
+    }
+    .issue.high { border-left-color: var(--high); }
+    .issue.medium { border-left-color: var(--medium); }
+    .issue.low { border-left-color: var(--low); }
+    .issue[hidden] { display: none; }
+    .issue-header { display: flex; align-items: flex-start; gap: 12px; padding: 17px 20px 10px; }
+    .issue-id { flex: 0 0 auto; color: #94a3b8; font: 700 12px/1.6 Consolas, monospace; letter-spacing: .5px; }
+    .issue h3 { flex: 1; margin: 0; font-size: 17px; line-height: 1.55; }
+    .badge { flex: 0 0 auto; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 700; }
+    .badge.high { color: var(--high); background: var(--high-bg); }
+    .badge.medium { color: var(--medium); background: var(--medium-bg); }
+    .badge.low { color: var(--low); background: var(--low-bg); }
+    .issue-body { padding: 0 20px 18px 67px; }
+    .locations { margin: 0 0 12px; padding: 10px 12px; border-radius: 7px; background: #f8fafc; }
+    .location { display: block; color: #334155; font: 12px/1.8 Consolas, "Microsoft YaHei", monospace; overflow-wrap: anywhere; }
+    .label { display: inline-block; min-width: 70px; color: #0f172a; font-weight: 700; }
+    .problem { margin: 7px 0; font-size: 14px; }
+    .scenario { margin: 7px 0; padding: 9px 12px; color: #475569; background: #fff; border: 1px dashed #cbd5e1; border-radius: 7px; font-size: 13px; }
+    .suggestion { margin-top: 11px; padding: 11px 13px; border-radius: 7px; color: #1e3a5f; background: #f0f6ff; font-size: 14px; }
+    .summary-card.resolved { border-top-color: var(--resolved); }
+    .summary-card.resolved strong { color: var(--resolved); }
+    .issue.resolved { border-left-color: var(--resolved); }
+    .badge.resolved { color: var(--resolved); background: var(--resolved-bg); }
+    .resolution { margin-top: 11px; padding: 11px 13px; border: 1px solid #bbf7d0; border-radius: 7px; color: #166534; background: var(--resolved-bg); font-size: 14px; }
+    .empty { display: none; padding: 30px; text-align: center; color: var(--muted); background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+    .notes { margin-top: 28px; color: var(--muted); font-size: 12px; }
+    .notes details { padding: 12px 15px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+    .notes summary { cursor: pointer; color: #334155; font-weight: 700; }
+    .notes p { margin: 10px 0 0; }
+    footer { padding: 18px 24px 28px; color: #94a3b8; text-align: center; font-size: 12px; }
+    @media (max-width: 850px) {
+      .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .summary-card:last-child { grid-column: 1 / -1; }
+    }
+    @media (max-width: 560px) {
+      .hero-inner, main { width: min(100% - 24px, 1180px); }
+      .hero { padding: 28px 12px; }
+      .meta, .summary { grid-template-columns: 1fr; }
+      .summary-card:last-child { grid-column: auto; }
+      .issue-header { padding: 15px 13px 9px; gap: 8px; flex-wrap: wrap; }
+      .issue h3 { flex-basis: calc(100% - 50px); font-size: 16px; }
+      .issue-body { padding: 0 13px 15px; }
+      .search { width: 100%; }
+      .toolbar { align-items: stretch; }
+    }
+    @media print {
+      body { background: #fff; }
+      .hero { background: var(--navy) !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .toolbar { display: none; }
+      .issue { break-inside: avoid; box-shadow: none; }
+      .issue[hidden] { display: block; }
+      main { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <p class="eyebrow">JAVA / VUE 静态代码审查</p>
+      <h1>逾期提醒模块代码审查报告</h1>
+      <p class="subtitle">初检共发现 15 项问题；本次复核确认 H-01、H-02 已解决，其余 13 项保留原审查结论。</p>
+      <div class="meta">
+        <div><span>审查及复核日期</span><strong>2026-12-03</strong></div>
+        <div><span>审查范围</span><strong>逾期模块及借阅、权限联动新增代码</strong></div>
+        <div><span>审查方式</span><strong>静态审查与修复复核</strong></div>
+        <div><span>处理进度</span><strong>共 15 项（已解决 2 / 待处理 13）</strong></div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="summary" aria-label="问题统计">
+      <div class="summary-card"><strong>15</strong><span>初检问题总数</span></div>
+      <div class="summary-card high"><strong>2</strong><span>高危问题：均已解决</span></div>
+      <div class="summary-card medium"><strong>7</strong><span>中危问题：待处理</span></div>
+      <div class="summary-card low"><strong>6</strong><span>低危问题：待处理</span></div>
+      <div class="summary-card resolved"><strong>2 / 13</strong><span>已解决 / 待处理</span></div>
+    </section>
+
+    <section class="scope">
+      <strong>范围说明：</strong>本报告针对本轮逾期提醒功能及其对借阅、角色权限的联动改动；原问题行号以初检时源码为准。重点覆盖空指针、SQL 注入、事务边界、数据越权、重复查询与魔法数字，未发现 SQL 字符串拼接注入点。本次仅将已核对源码的 H-01、H-02 标记为已解决，原问题描述与修改建议保留用于追溯。
+    </section>
+
+    <div class="toolbar">
+      <div class="filters" role="group" aria-label="按严重级别筛选">
+        <button class="filter-button active" type="button" data-filter="all">全部 15</button>
+        <button class="filter-button" type="button" data-filter="high">高危 2</button>
+        <button class="filter-button" type="button" data-filter="medium">中危 7</button>
+        <button class="filter-button" type="button" data-filter="low">低危 6</button>
+      </div>
+      <input id="search" class="search" type="search" placeholder="搜索文件、行号或问题关键词" aria-label="搜索审查问题">
+    </div>
+
+    <h2 class="section-title high">高危问题（2，均已解决）</h2>
+
+    <article class="issue high resolved" data-severity="high">
+      <div class="issue-header"><span class="issue-id">H-01</span><h3>读者范围依赖角色名称/编码模糊匹配，自定义管理员可能被识别为读者</h3><span class="badge resolved">已解决</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/resources/mapper/UserMapper.xml：62-70 行（selectReaders）</span>
+          <span class="location">library-server/src/main/java/com/library/service/impl/OverdueServiceImpl.java：48 行</span>
+        </div>
+        <p class="problem"><span class="label">原问题描述</span>通过 <code>role_code NOT LIKE '%ADMIN%'</code> 和 <code>role_name NOT LIKE '%管理员%'</code> 反向推断普通读者，属于失败开放（fail-open）规则。只要自定义管理员角色的编码不含 ADMIN、名称不含“管理员”，就会进入读者下拉列表；默认“图书馆馆员”也不满足排除条件。</p>
+        <p class="scenario"><span class="label">原触发场景</span>新建角色 <code>SYS_OPERATOR</code> / “系统运营”，即使用户实际拥有后台管理权限，仍会作为普通读者出现在逾期筛选上下文中。</p>
+        <div class="suggestion"><span class="label">原修改建议</span>不要根据可变的显示名称或模糊编码推断身份。使用明确的角色类型字段、固定的读者角色 ID/编码白名单，或由用户与读者档案的明确关联确定读者范围；自定义角色也应有不可混淆的身份分类。</div>
+        <div class="resolution"><span class="label">解决结果</span><code>UserMapper.xml</code> 的 <code>selectReaders</code> 已改为 <code>r.role_code = 'READER'</code> 精确白名单查询，不再通过角色名称或编码的反向模糊匹配推断读者。自定义管理员、馆员及其他非 READER 角色均不会进入读者选项。</div>
+      </div>
+    </article>
+
+    <article class="issue high resolved" data-severity="high">
+      <div class="issue-header"><span class="issue-id">H-02</span><h3>逾期上下文返回完整用户资料，造成非必要个人信息暴露</h3><span class="badge resolved">已解决</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/java/com/library/service/impl/OverdueServiceImpl.java：48 行</span>
+          <span class="location">library-server/src/main/java/com/library/dto/OverdueContext.java：12 行</span>
+          <span class="location">library-server/src/main/resources/mapper/UserMapper.xml：7-10、62-70 行</span>
+        </div>
+        <p class="problem"><span class="label">原问题描述</span>读者列表仅用于逾期记录筛选，却直接返回 <code>LibraryUser</code> 完整实体，包含手机号、邮箱、性别、账号状态、创建/更新时间等字段。没有 <code>user:list</code> 权限、但拥有 <code>overdue:list</code> 与 <code>borrow:view-all</code> 的角色，也可通过 <code>/api/overdues/context</code> 批量取得这些信息。</p>
+        <p class="scenario"><span class="label">原越权边界</span>该接口不经过用户管理 Controller 的 <code>user:list</code> 校验，因此“不能查询用户管理列表”的角色仍可获得用户联系信息，违反最小数据返回原则。</p>
+        <div class="suggestion"><span class="label">原修改建议</span>新增仅含 <code>id、username、realName</code> 的读者选项 DTO 和专用查询 SQL，上下文只返回页面实际需要的字段；如业务确需联系信息，应单独设置并校验相应权限。</div>
+        <div class="resolution"><span class="label">解决结果</span>已新增 <code>ReaderOption</code>，并将 <code>OverdueContext.readers</code> 改为该 DTO 列表。管理端通过专用 SQL 仅查询 <code>id、username、real_name</code>，普通读者的本人选项也通过 <code>ReaderOption.from</code> 裁剪，不再批量返回手机号、邮箱等无关资料。</div>
+      </div>
+    </article>
+
+    <h2 class="section-title medium">中危问题（7）</h2>
+
+    <article class="issue medium" data-severity="medium">
+      <div class="issue-header"><span class="issue-id">M-01</span><h3>通知生成与逾期处理存在并发竞态，可对已归还/已续借记录补发通知</h3><span class="badge medium">中</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/java/com/library/service/impl/OverdueServiceImpl.java：96-117 行（createNotification）</span>
+          <span class="location">library-server/src/main/resources/mapper/OverdueMapper.xml：67-76 行（selectPendingByBorrowId）</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span>通知方法没有事务，也没有锁定借阅记录。它在普通查询确认“待处理”后，再执行通知插入；与此同时，归还/续借事务可以完成并提交，通知插入不会重新核对借阅状态。</p>
+        <p class="scenario"><span class="label">触发场景</span>请求 A 查询到记录仍逾期；请求 B 完成归还并提交；请求 A 随后插入“请尽快归还”的站内通知，最终产生与当前状态矛盾的提醒。</p>
+        <div class="suggestion"><span class="label">修改建议</span>将通知资格复核与通知写入置于明确事务中，采用与归还/续借一致的借阅行锁顺序，在插入前重新确认仍未归还、未处理且仍逾期；避免只依赖进入方法时的一次普通查询。</div>
+      </div>
+    </article>
+
+    <article class="issue medium" data-severity="medium">
+      <div class="issue-header"><span class="issue-id">M-02</span><h3>通知重复请求并非完全幂等，重试或并发请求会返回错误而非原通知</h3><span class="badge medium">中</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/java/com/library/service/impl/OverdueServiceImpl.java：96-105、113-117 行</span>
+          <span class="location">library-server/src/main/java/com/library/common/GlobalExceptionHandler.java：15-28 行</span>
+          <span class="location">library-server/src/main/resources/sql/LibrarySchema.sql：64-74 行（uk_notification_borrow）</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span>方法先要求记录仍处于待处理状态，再查询已有通知。因此通知生成后若记录被处理，客户端重试会在“查询已有通知”之前被拒绝。并发下两个请求也可能同时查不到通知，后插入者触发唯一键异常，最终返回通用 400“数据已存在”，而不是返回已生成的原记录。</p>
+        <p class="scenario"><span class="label">影响</span>网络超时重试、双击或并发通知请求的结果不稳定；数据库唯一键只保证不重复落库，没有保证接口语义幂等。</p>
+        <div class="suggestion"><span class="label">修改建议</span>在完成数据权限校验后优先返回已有通知，并对 <code>uk_notification_borrow</code> 冲突做定向处理：重新查询并返回原记录。该调整应与 M-01 的状态复核和锁设计一起完成，避免为解决幂等而放过已处理记录的新通知。</div>
+      </div>
+    </article>
+
+    <article class="issue medium" data-severity="medium">
+      <div class="issue-header"><span class="issue-id">M-03</span><h3>逾期判定使用自然日、普通续借使用精确时刻，形成续借处理空窗</h3><span class="badge medium">中</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/resources/mapper/OverdueMapper.xml：33-36、67-75 行</span>
+          <span class="location">library-server/src/main/java/com/library/service/impl/BorrowServiceImpl.java：182-188 行</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span>逾期清单要求 <code>DATE(due_time) &lt; CURDATE()</code>，普通续借则以 <code>dueTime.isBefore(now)</code> 拒绝逾期续借。应还时间为今天且已过具体时分时，两种判断互相不衔接。</p>
+        <p class="scenario"><span class="label">触发场景</span>应还时间为今天 10:00，当前为今天 11:00：普通续借提示“图书已逾期，不能续借”；逾期清单又要明天才显示该记录，用户当天无法通过任一续借入口处理。</p>
+        <div class="suggestion"><span class="label">修改建议</span>统一借阅状态、逾期清单和续借规则的时间口径。若业务坚持按自然日进入逾期清单，应明确普通续借对“当天已过时刻”的处理规则，消除两个入口均不可用的区间。</div>
+      </div>
+    </article>
+
+    <article class="issue medium" data-severity="medium">
+      <div class="issue-header"><span class="issue-id">M-04</span><h3>同一借阅记录的逾期天数存在两套计算口径</h3><span class="badge medium">中</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/resources/mapper/OverdueMapper.xml：11-12、42-48 行（DATEDIFF 自然日）</span>
+          <span class="location">library-server/src/main/resources/mapper/BorrowMapper.xml：11-17 行（秒数换算后 CEIL）</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span>逾期模块用两个日期之间相差的自然日数，借阅模块则按相隔秒数除以 86400 后向上取整。跨越自然日与满 24 小时并不等价，同一记录、同一时刻在两个页面可能显示不同逾期天数，处理快照也可能与借阅列表展示不一致。</p>
+        <p class="scenario"><span class="label">示例</span>应还时间为 1 月 1 日 01:00，当前为 1 月 2 日 23:00：自然日算法为 1 天，秒数向上取整算法为 2 天。</p>
+        <div class="suggestion"><span class="label">修改建议</span>明确唯一业务口径并集中实现，借阅列表、逾期清单、处理快照及筛选条件共用同一算法；补充跨零点、不足 24 小时和超过 24 小时的边界测试。</div>
+      </div>
+    </article>
+
+    <article class="issue medium" data-severity="medium">
+      <div class="issue-header"><span class="issue-id">M-05</span><h3>逾期条件对 due_time 使用 DATE 函数，且缺少匹配的组合索引</h3><span class="badge medium">中</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/resources/mapper/OverdueMapper.xml：33-36、42-48、67-75 行</span>
+          <span class="location">library-server/src/main/resources/sql/LibrarySchema.sql：38-47 行（borrow 索引）</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span><code>DATE(br.due_time) &lt; CURDATE()</code> 使普通 <code>due_time</code> 索引难以用于范围定位；现有 borrow 索引仅有 book_id、user_id 等，未覆盖状态、归还时间和应还时间组合。逾期页每次还同时执行 count 与分页查询，数据量增大后容易重复扫描并排序。</p>
+        <div class="suggestion"><span class="label">修改建议</span>将等价条件改写为可直接范围比较的 <code>br.due_time &lt; CURDATE()</code>，并通过执行计划验证；结合实际筛选和排序字段评估 <code>(status, return_time, due_time)</code> 等组合索引，避免盲目新增重复索引。</div>
+      </div>
+    </article>
+
+    <article class="issue medium" data-severity="medium">
+      <div class="issue-header"><span class="issue-id">M-06</span><h3>同一请求内重复查询角色权限，拦截器与 Service 也存在重复加载</h3><span class="badge medium">中</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/java/com/library/service/impl/OverdueServiceImpl.java：41-48、54-59、68-69、97-99、130-131 行</span>
+          <span class="location">library-server/src/main/java/com/library/service/impl/OverdueServiceImpl.java：142-155 行</span>
+          <span class="location">library-server/src/main/java/com/library/common/PermissionInterceptor.java：51-64 行</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span><code>getRequiredUser</code> 已查询一次权限，随后 <code>canViewAll</code> 又查询；处理/通知时 <code>getAccessiblePendingRecord</code> 再次调用 <code>canViewAll</code>。权限拦截器此前也已查询用户和角色权限，单个 HTTP 请求因此出现多次相同 SQL，逾期处理还会继续进入借阅 Service 重复类似校验。</p>
+        <p class="scenario"><span class="label">影响</span>请求越复杂，重复查询越多；在高并发清单刷新、通知和处理场景下会放大数据库连接占用与响应延迟。</p>
+        <div class="suggestion"><span class="label">修改建议</span>每个业务操作加载一次用户和权限并转换为 Set 复用，将数据范围判断基于该快照完成；明确拦截器与 Service 各自的安全职责，在保留服务端防越权的前提下减少完全重复的查询。</div>
+      </div>
+    </article>
+
+    <article class="issue medium" data-severity="medium">
+      <div class="issue-header"><span class="issue-id">M-07</span><h3>角色授权未校验权限依赖，可配置出“能进入逾期处理但无法执行”的角色</h3><span class="badge medium">中</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/java/com/library/service/impl/RoleServiceImpl.java：128-156 行</span>
+          <span class="location">library-server/src/main/java/com/library/service/impl/OverdueServiceImpl.java：72-82 行</span>
+          <span class="location">library-web/src/views/OverdueManageView.vue：31-34 行</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span>保存角色时只校验权限编码是否存在，没有校验 <code>overdue:handle</code> 对 <code>borrow:return</code>/<code>borrow:renew</code> 的依赖。逾期处理随后复用借阅 Service，后者会再次要求对应借阅权限；前端则直接隐藏处理入口，造成菜单可见、权限名称可配置，但实际操作不可用。</p>
+        <div class="suggestion"><span class="label">修改建议</span>明确权限模型：若逾期处理必须依赖借阅权限，在角色保存时校验并提示完整依赖组合；若逾期处理应是独立权限，则抽取内部业务能力，避免重复要求调用者同时拥有另一组页面权限。</div>
+      </div>
+    </article>
+
+    <h2 class="section-title low">低危问题（6）</h2>
+
+    <article class="issue low" data-severity="low">
+      <div class="issue-header"><span class="issue-id">L-01</span><h3>续借天数上限与默认值 7 分散硬编码在后端和前端</h3><span class="badge low">低</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/java/com/library/controller/OverdueController.java：70-75 行</span>
+          <span class="location">library-server/src/main/java/com/library/service/impl/OverdueServiceImpl.java：31 行</span>
+          <span class="location">library-web/src/views/OverdueManageView.vue：30、125、307 行</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span>数字 7 同时承担默认续借天数和最大续借天数，并散落在参数校验、上下文和 Vue 表单中。后续调整规则时容易只改一处，造成前后端提示和实际校验不一致。</p>
+        <div class="suggestion"><span class="label">修改建议</span>后端统一定义默认值与上限，前端使用上下文返回值，不再保留独立兜底魔法数字；校验错误消息也由同一常量生成。</div>
+      </div>
+    </article>
+
+    <article class="issue low" data-severity="low">
+      <div class="issue-header"><span class="issue-id">L-02</span><h3>countRecords 复用完整展示 Join，执行了计数不需要的关联</h3><span class="badge low">低</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/resources/mapper/OverdueMapper.xml：18-24、61-65 行</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span>计数查询复用 <code>Detail_From_Join</code>，始终关联 book、user 和 overdue_notification；当前筛选仅使用 borrow、overdue_handle_record 字段，通知关联不会影响计数结果，书籍和读者 Join 也只在外键异常时才有过滤意义。</p>
+        <div class="suggestion"><span class="label">修改建议</span>为计数查询保留实际筛选所需的最小表集合，展示 Join 与统计 Join 分离；基于外键完整性约束和执行计划确认后再精简。</div>
+      </div>
+    </article>
+
+    <article class="issue low" data-severity="low">
+      <div class="issue-header"><span class="issue-id">L-03</span><h3>存在可避免的空分页查询和通知插入后的重复回查</h3><span class="badge low">低</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/java/com/library/service/impl/OverdueServiceImpl.java：57-59、126-131 行</span>
+          <span class="location">library-server/src/main/java/com/library/service/impl/OverdueServiceImpl.java：99-117 行</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span>清单和通知总数为 0 时仍执行分页 SELECT；通知插入前已经查询一次，插入成功后又按 borrowId 完整 Join 回查。单次开销较小，但属于可避免的重复数据库访问。</p>
+        <div class="suggestion"><span class="label">修改建议</span>total 为 0 时直接返回空分页；通知插入成功后利用已生成的 ID、通知对象及逾期详情组装响应，或仅在确有必要时回查，避免无意义的重复查询。</div>
+      </div>
+    </article>
+
+    <article class="issue low" data-severity="low">
+      <div class="issue-header"><span class="issue-id">L-04</span><h3>前端异步列表没有请求序列控制，旧响应可能覆盖新筛选结果</h3><span class="badge low">低</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-web/src/views/OverdueManageView.vue：47-81 行</span>
+          <span class="location">library-web/src/views/OverdueManageView.vue：95-117 行</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span>快速切换处理状态、筛选条件或页码会并发发起多个请求，代码没有取消旧请求或校验响应序号。较慢的旧请求可能最后返回，把列表和 total 覆盖成旧条件数据；旧请求的 finally 也可能提前清除新请求的 loading 状态。</p>
+        <div class="suggestion"><span class="label">修改建议</span>为清单和通知分别维护递增请求标识，仅接受最后一次请求的结果和 loading 状态，或使用 AbortController 取消前一请求。</div>
+      </div>
+    </article>
+
+    <article class="issue low" data-severity="low">
+      <div class="issue-header"><span class="issue-id">L-05</span><h3>处理当前页最后一条待处理记录后，页码可能超出新的总页数</h3><span class="badge low">低</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-web/src/views/OverdueManageView.vue：37、47-60 行</span>
+          <span class="location">library-web/src/views/OverdueManageView.vue：135-150 行</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span>归还或续借后记录会离开待处理集合，但重新加载前未校正 pageNum。例如第 2 页只有 1 条记录，处理后总数变为 10、实际总页数变为 1，页面仍按第 2 页查询并显示空列表，形成“当前页大于总页数”的状态。</p>
+        <div class="suggestion"><span class="label">修改建议</span>处理成功后根据最新 total 将 pageNum 限制在新总页数内；若当前页已空且 pageNum 大于 1，则回退一页并重新查询。</div>
+      </div>
+    </article>
+
+    <article class="issue low" data-severity="low">
+      <div class="issue-header"><span class="issue-id">L-06</span><h3>缺失或格式错误的请求体不会进入现有非空校验，可能被统一返回为 500</h3><span class="badge low">低</span></div>
+      <div class="issue-body">
+        <div class="locations">
+          <span class="location">library-server/src/main/java/com/library/controller/OverdueController.java：61-64 行</span>
+          <span class="location">library-server/src/main/java/com/library/common/GlobalExceptionHandler.java：35-39 行</span>
+        </div>
+        <p class="problem"><span class="label">问题描述</span><code>@RequestBody</code> 默认必填，缺失请求体或 JSON 无法解析时，Spring 在进入 Controller 方法前抛出参数解析异常，因此 <code>request == null</code> 分支不能处理这类输入。全局异常处理没有针对请求体解析异常的分支，可能落入通用 Exception 并返回服务器内部错误。</p>
+        <div class="suggestion"><span class="label">修改建议</span>为请求体缺失、JSON 解析失败等客户端输入异常增加统一 400 响应；保留业务空值校验处理实际可进入方法的字段缺失，不要把解析失败记录为服务器故障。</div>
+      </div>
+    </article>
+
+    <div id="empty" class="empty">没有符合当前筛选条件的问题。</div>
+
+    <section class="notes">
+      <details>
+        <summary>审查覆盖与结论边界</summary>
+        <p>已检查 OverdueController、OverdueService/Impl、OverdueMapper/XML、逾期相关 DTO、LibraryUser/BorrowRecord 实体关联、BorrowService/Impl、BorrowMapper.xml、RoleController、RoleServiceImpl、权限/认证拦截器、全局异常处理，以及 OverdueManageView.vue、api/overdue.js、router/index.js、App.vue、permission.js、request.js 等相关文件。初次审查未对业务源码执行写入。</p>
+        <p>修复复核已确认 H-01 的读者角色白名单与 H-02 的最小字段 DTO 均已落地，报告仅更新处理状态及解决结果。其余中危、低危问题尚未因本次复核而改变状态。</p>
+        <p>本报告为静态审查结果；性能问题需结合真实数据量和 EXPLAIN 复核，并发问题建议使用并发集成测试复现。默认读者角色的功能级越权由 @RequirePermission 与 Service 数据范围共同限制，本次未发现读者直接调用管理员逾期接口的绕过路径。</p>
+      </details>
+    </section>
+  </main>
+
+  <footer>逾期提醒模块代码审查报告 · 初检 15 项 · 已解决 2 项 · 待处理 13 项</footer>
+
+  <script>
+    const buttons = Array.from(document.querySelectorAll('[data-filter]'))
+    const issues = Array.from(document.querySelectorAll('.issue'))
+    const search = document.getElementById('search')
+    const empty = document.getElementById('empty')
+    let severity = 'all'
+
+    function applyFilters() {
+      const keyword = search.value.trim().toLowerCase()
+      let visibleCount = 0
+      issues.forEach((issue) => {
+        const severityMatches = severity === 'all' || issue.dataset.severity === severity
+        const keywordMatches = !keyword || issue.textContent.toLowerCase().includes(keyword)
+        issue.hidden = !(severityMatches && keywordMatches)
+        if (!issue.hidden) visibleCount += 1
+      })
+      empty.style.display = visibleCount === 0 ? 'block' : 'none'
+    }
+
+    buttons.forEach((button) => {
+      button.addEventListener('click', () => {
+        severity = button.dataset.filter
+        buttons.forEach((item) => item.classList.toggle('active', item === button))
+        applyFilters()
+      })
+    })
+    search.addEventListener('input', applyFilters)
+  </script>
+</body>
+</html>

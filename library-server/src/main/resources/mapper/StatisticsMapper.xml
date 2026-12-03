@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.library.mapper.StatisticsMapper">
+    <!-- 统计查询：统一按borrow.borrow_time统计借出记录，时间范围为[startTime,endTime)；period仅允许Service传入白名单值，其余筛选参数均使用#{}绑定。 -->
+
+    <!-- Period_Expression：供selectBorrowTrend按周期分组，周期值由Service白名单校验。 -->
+    <sql id="Period_Expression">
+        <choose>
+            <!-- DAY：按自然日汇总借出记录。 -->
+            <when test="period == 'DAY'">DATE(br.borrow_time)</when>
+            <!-- WEEK：回溯到借出日期所在周的星期一。 -->
+            <when test="period == 'WEEK'">DATE_SUB(DATE(br.borrow_time), INTERVAL WEEKDAY(br.borrow_time) DAY)</when>
+            <!-- MONTH及白名单兜底值：统一到借出日期所在月第一天。 -->
+            <otherwise>DATE(DATE_FORMAT(br.borrow_time, '%Y-%m-01'))</otherwise>
+        </choose>
+    </sql>
+
+    <!-- Statistics_Where：供三个统计查询共用借出时间和分类筛选。 -->
+    <sql id="Statistics_Where">
+        <where>
+            AND br.borrow_time &gt;= #{startTime}
+            AND br.borrow_time &lt; #{endTime}
+            <!-- 指定分类时仅统计该分类图书，空值表示全部。 -->
+            <if test="categoryId != null">
+                AND b.category_id = #{categoryId}
+            </if>
+        </where>
+    </sql>
+
+    <!-- selectBorrowTrend：按日、周或月汇总借出次数并生成趋势数据。 -->
+    <select id="selectBorrowTrend" resultType="com.library.dto.BorrowTrendItem">
+        SELECT
+            <include refid="Period_Expression"/> AS period_start,
+            COUNT(*) AS borrow_count
+        FROM borrow br
+        INNER JOIN book b ON br.book_id = b.id
+        <include refid="Statistics_Where"/>
+        GROUP BY <include refid="Period_Expression"/>
+        ORDER BY period_start
+    </select>
+
+    <!-- selectCategoryRatio：统计各图书分类的借出次数，供分类占比图使用。 -->
+    <select id="selectCategoryRatio" resultType="com.library.dto.CategoryBorrowRatioItem">
+        SELECT
+            c.id AS category_id,
+            c.category_name,
+            COUNT(br.id) AS borrow_count
+        FROM borrow br
+        INNER JOIN book b ON br.book_id = b.id
+        INNER JOIN category c ON b.category_id = c.id
+        <include refid="Statistics_Where"/>
+        GROUP BY c.id, c.category_name
+        ORDER BY borrow_count DESC, c.id
+    </select>
+
+    <!-- selectHotBooks：按借出次数倒序查询限定数量的热门图书。 -->
+    <select id="selectHotBooks" resultType="com.library.dto.HotBookItem">
+        SELECT
+            b.id AS book_id,
+            b.book_name,
+            c.category_name,
+            COUNT(*) AS borrow_count
+        FROM borrow br
+        INNER JOIN book b ON br.book_id = b.id
+        INNER JOIN category c ON b.category_id = c.id
+        <include refid="Statistics_Where"/>
+        GROUP BY b.id, b.book_name, c.category_name
+        ORDER BY borrow_count DESC, b.id
+        LIMIT #{limit}
+    </select>
+</mapper>

@@ -1,0 +1,59 @@
+:root {
+  font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+  color: #342f45;
+  background: #f6f5fb;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --primary: #6d28d9;
+  --primary-dark: #4c1d95;
+  --primary-light: #8b5cf6;
+  --text-main: #342f45;
+  --text-muted: #837d92;
+  --border-color: #e9e4f2;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  background: #f6f5fb;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(circle at 8% 0%, rgb(139 92 246 / 9%), transparent 28rem),
+    radial-gradient(circle at 92% 20%, rgb(99 102 241 / 6%), transparent 30rem),
+    #f6f5fb;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+a,
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid rgb(139 92 246 / 30%);
+  outline-offset: 3px;
+}
+
+#app {
+  min-height: 100vh;
+}
+
+::selection {
+  color: #4c1d95;
+  background: #ede9fe;
+}

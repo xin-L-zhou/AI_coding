@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.library.mapper.RoleMapper">
+    <!-- 角色权限持久化：操作role、role_permission和user表；权限覆盖保存须由Service在同一事务内执行。 -->
+
+    <!-- Role_Column_List：供角色分页和单查返回角色资料及关联用户数量。 -->
+    <sql id="Role_Column_List">
+        r.id, r.role_code, r.role_name, r.description, r.create_time, r.update_time,
+        (SELECT COUNT(*) FROM user u WHERE u.role_id = r.id) AS user_count
+    </sql>
+
+    <!-- Query_Where：供selectPage和countRoles统一角色编码、名称筛选。 -->
+    <sql id="Query_Where">
+        <where>
+            <!-- 角色编码非空时执行模糊匹配。 -->
+            <if test="query.roleCode != null and query.roleCode != ''">
+                AND r.role_code LIKE CONCAT('%', #{query.roleCode}, '%')
+            </if>
+            <!-- 角色名称非空时执行模糊匹配。 -->
+            <if test="query.roleName != null and query.roleName != ''">
+                AND r.role_name LIKE CONCAT('%', #{query.roleName}, '%')
+            </if>
+        </where>
+    </sql>
+
+    <!-- selectPage：按ID顺序分页查询角色及用户占用数量。 -->
+    <select id="selectPage" resultType="com.library.entity.Role">
+        SELECT <include refid="Role_Column_List"/>
+        FROM role r
+        <include refid="Query_Where"/>
+        ORDER BY r.id
+        LIMIT #{query.offset}, #{query.pageSize}
+    </select>
+
+    <!-- countRoles：使用与selectPage相同的条件统计角色总数。 -->
+    <select id="countRoles" resultType="long">
+        SELECT COUNT(*)
+        FROM role r
+        <include refid="Query_Where"/>
+    </select>
+
+    <!-- selectById：读取单个角色资料和用户占用数量。 -->
+    <select id="selectById" resultType="com.library.entity.Role">
+        SELECT <include refid="Role_Column_List"/>
+        FROM role r
+        WHERE r.id = #{id}
+    </select>
+
+    <!-- selectByIdForUpdate：在事务中锁定角色行，避免并发删除或权限覆盖。 -->
+    <select id="selectByIdForUpdate" resultType="com.library.entity.Role">
+        SELECT <include refid="Role_Column_List"/>
+        FROM role r
+        WHERE r.id = #{id}
+        FOR UPDATE
+    </select>
+
+    <!-- countByRoleCode：校验角色编码唯一性，编辑时排除当前角色。 -->
+    <select id="countByRoleCode" resultType="int">
+        SELECT COUNT(*) FROM role
+        WHERE role_code = #{roleCode}
+        <!-- 更新场景排除自身，避免原编码被误判为重复。 -->
+        <if test="excludeId != null">
+            AND id != #{excludeId}
+        </if>
+    </select>
+
+    <!-- countByRoleName：校验角色名称唯一性，编辑时排除当前角色。 -->
+    <select id="countByRoleName" resultType="int">
+        SELECT COUNT(*) FROM role
+        WHERE role_name = #{roleName}
+        <!-- 更新场景排除自身，避免原名称被误判为重复。 -->
+        <if test="excludeId != null">
+            AND id != #{excludeId}
+        </if>
+    </select>
+
+    <!-- countUsersByRoleId：统计角色关联用户数，删除前用于阻止占用角色被删。 -->
+    <select id="countUsersByRoleId" resultType="int">
+        SELECT COUNT(*) FROM user WHERE role_id = #{roleId}
+    </select>
+
+    <!-- insertRole：新增角色并回写数据库生成的主键。 -->
+    <insert id="insertRole" parameterType="com.library.entity.Role"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO role (role_code, role_name, description)
+        VALUES (#{roleCode}, #{roleName}, #{description})
+    </insert>
+
+    <!-- updateRole：更新指定角色的编码、名称和描述。 -->
+    <update id="updateRole">
+        UPDATE role
+        SET role_code = #{request.roleCode},
+            role_name = #{request.roleName},
+            description = #{request.description}
+        WHERE id = #{id}
+    </update>
+
+    <!-- deleteById：删除角色资料，用户占用校验由Service完成。 -->
+    <delete id="deleteById">
+        DELETE FROM role WHERE id = #{id}
+    </delete>
+
+    <!-- selectPermissionCodes：查询角色当前权限编码，供权限弹窗回显。 -->
+    <select id="selectPermissionCodes" resultType="string">
+        SELECT permission_code
+        FROM role_permission
+        WHERE role_id = #{roleId}
+        ORDER BY permission_code
+    </select>
+
+    <!-- deletePermissionsByRoleId：覆盖保存权限前清除旧关系，与新增操作处于同一事务。 -->
+    <delete id="deletePermissionsByRoleId">
+        DELETE FROM role_permission WHERE role_id = #{roleId}
+    </delete>
+
+    <!-- insertPermissions：批量插入角色新权限关系，空集合由Service提前拦截。 -->
+    <insert id="insertPermissions">
+        INSERT INTO role_permission (role_id, permission_code)
+        VALUES
+        <!-- 将权限编码集合展开为批量VALUES，减少逐条插入次数。 -->
+        <foreach collection="permissionCodes" item="permissionCode" separator=",">
+            (#{roleId}, #{permissionCode})
+        </foreach>
+    </insert>
+</mapper>

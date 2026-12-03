@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.library.mapper.CategoryMapper">
+    <!-- 分类持久化：操作category并关联book校验占用；parent_id表示树形层级，名称唯一性排除当前记录。 -->
+
+    <!-- selectTreeList：按名称和父级条件查询分类，并附带直接图书数量。 -->
+    <select id="selectTreeList" resultType="com.library.dto.CategoryNode">
+        SELECT c.id, c.parent_id, c.category_name, c.sort_no, c.description,
+               (SELECT COUNT(*) FROM book b WHERE b.category_id = c.id) AS book_count
+        FROM category c
+        <where>
+            <!-- 分类名称非空时执行模糊匹配。 -->
+            <if test="query.categoryName != null and query.categoryName != ''">
+                AND c.category_name LIKE CONCAT('%', #{query.categoryName}, '%')
+            </if>
+            <!-- parentId为0时查询根分类，数据库根节点的parent_id为空。 -->
+            <if test="query.parentId != null and query.parentId == 0">
+                AND c.parent_id IS NULL
+            </if>
+            <!-- parentId大于0时查询指定分类的直接子节点。 -->
+            <if test="query.parentId != null and query.parentId > 0">
+                AND c.parent_id = #{query.parentId}
+            </if>
+        </where>
+        ORDER BY c.sort_no, c.id
+    </select>
+
+    <!-- selectById：读取单个分类的完整资料，供详情和更新前校验。 -->
+    <select id="selectById" resultType="com.library.entity.Category">
+        SELECT id, parent_id, category_name, sort_no, description, create_time, update_time
+        FROM category
+        WHERE id = #{id}
+    </select>
+
+    <!-- countByName：校验分类名称唯一性，编辑时排除当前节点。 -->
+    <select id="countByName" resultType="int">
+        SELECT COUNT(*)
+        FROM category
+        WHERE category_name = #{categoryName}
+        <!-- 更新场景排除自身，避免原名称被误判为重复。 -->
+        <if test="excludeId != null">
+            AND id != #{excludeId}
+        </if>
+    </select>
+
+    <!-- countChildren：统计直接子分类数量，删除前用于阻止非空节点被删。 -->
+    <select id="countChildren" resultType="int">
+        SELECT COUNT(*) FROM category WHERE parent_id = #{parentId}
+    </select>
+
+    <!-- countBooks：统计分类下图书数量，删除前用于校验业务占用。 -->
+    <select id="countBooks" resultType="int">
+        SELECT COUNT(*) FROM book WHERE category_id = #{categoryId}
+    </select>
+
+    <!-- countDescendantById：递归检测目标父级是否属于当前分类后代，防止循环层级。 -->
+    <select id="countDescendantById" resultType="int">
+        WITH RECURSIVE category_descendant AS (
+            SELECT id FROM category WHERE parent_id = #{ancestorId}
+            UNION ALL
+            SELECT c.id
+            FROM category c
+            INNER JOIN category_descendant d ON c.parent_id = d.id
+        )
+        SELECT COUNT(*) FROM category_descendant WHERE id = #{categoryId}
+    </select>
+
+    <!-- insert：新增分类并回写数据库生成的主键。 -->
+    <insert id="insert" parameterType="com.library.entity.Category"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO category (parent_id, category_name, sort_no, description)
+        VALUES (#{parentId}, #{categoryName}, #{sortNo}, #{description})
+    </insert>
+
+    <!-- update：更新分类层级、名称、排序和说明。 -->
+    <update id="update" parameterType="com.library.entity.Category">
+        UPDATE category
+        SET parent_id = #{parentId},
+            category_name = #{categoryName},
+            sort_no = #{sortNo},
+            description = #{description},
+            update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id}
+    </update>
+
+    <!-- deleteById：删除指定分类，子分类和图书占用由Service预先校验。 -->
+    <delete id="deleteById">
+        DELETE FROM category WHERE id = #{id}
+    </delete>
+</mapper>

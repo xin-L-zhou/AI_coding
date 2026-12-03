@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.library.mapper.BorrowMapper">
+    <!-- 借阅持久化：关联borrow、book和user表；读者范围由Service设置userId，FOR UPDATE行锁必须与Service事务配合使用。 -->
+
+    <!-- Detail_Column_List：供selectPage和selectDetailById返回借阅详情及实时逾期状态。 -->
+    <sql id="Detail_Column_List">
+        br.id, br.book_id, br.user_id, br.borrow_time, br.due_time, br.return_time,
+        br.renew_count, br.remark, br.create_time, br.update_time,
+        CASE
+            WHEN br.return_time IS NULL AND br.due_time &lt; NOW() THEN '已逾期'
+            ELSE br.status
+        END AS status,
+        CAST(GREATEST(CEIL(
+            TIMESTAMPDIFF(SECOND, br.due_time, COALESCE(br.return_time, NOW())) / 86400
+        ), 0) AS SIGNED) AS overdue_days,
+        br.due_time &lt; COALESCE(br.return_time, NOW()) AS overdue,
+        b.book_name, b.isbn, u.real_name AS reader_name, u.username
+    </sql>
+
+    <!-- Query_Where：供selectPage和countRecords统一读者、图书、状态和借出日期条件。 -->
+    <sql id="Query_Where">
+        <where>
+            <!-- 指定读者时限定数据范围，普通读者必须由Service传入本人ID。 -->
+            <if test="query.userId != null">
+                AND br.user_id = #{query.userId}
+            </if>
+            <!-- 读者关键字非空时匹配真实姓名或登录账号。 -->
+            <if test="query.readerKeyword != null and query.readerKeyword != ''">
+                AND (u.real_name LIKE CONCAT('%', #{query.readerKeyword}, '%')
+                    OR u.username LIKE CONCAT('%', #{query.readerKeyword}, '%'))
+            </if>
+            <!-- 图书关键字非空时匹配书名或ISBN。 -->
+            <if test="query.bookKeyword != null and query.bookKeyword != ''">
+                AND (b.book_name LIKE CONCAT('%', #{query.bookKeyword}, '%')
+                    OR b.isbn LIKE CONCAT('%', #{query.bookKeyword}, '%'))
+            </if>
+            <!-- 借阅中仅包含未归还且尚未到期的记录。 -->
+            <if test="query.status == '借阅中'">
+                AND br.return_time IS NULL
+                AND br.status = '借阅中'
+                AND br.due_time &gt;= NOW()
+            </if>
+            <!-- 已逾期同时兼容实时到期计算和已落库的逾期状态。 -->
+            <if test="query.status == '已逾期'">
+                AND br.return_time IS NULL
+                AND (br.status = '已逾期' OR (br.status = '借阅中' AND br.due_time &lt; NOW()))
+            </if>
+            <!-- 已归还按借阅记录最终状态筛选。 -->
+            <if test="query.status == '已归还'">
+                AND br.status = '已归还'
+            </if>
+            <!-- 设置开始日期时包含当天零点后的借出记录。 -->
+            <if test="query.startDate != null">
+                AND br.borrow_time &gt;= #{query.startDate}
+            </if>
+            <!-- 设置结束日期时通过次日零点实现包含结束日全天。 -->
+            <if test="query.endDate != null">
+                AND br.borrow_time &lt; DATE_ADD(#{query.endDate}, INTERVAL 1 DAY)
+            </if>
+        </where>
+    </sql>
+
+    <!-- selectPage：按借出时间倒序分页查询借阅详情。 -->
+    <select id="selectPage" resultType="com.library.entity.BorrowRecord">
+        SELECT <include refid="Detail_Column_List"/>
+        FROM borrow br
+        INNER JOIN book b ON br.book_id = b.id
+        INNER JOIN user u ON br.user_id = u.id
+        <include refid="Query_Where"/>
+        ORDER BY br.borrow_time DESC, br.id DESC
+        LIMIT #{query.offset}, #{query.pageSize}
+    </select>
+
+    <!-- countRecords：使用与selectPage相同的条件统计借阅总数。 -->
+    <select id="countRecords" resultType="long">
+        SELECT COUNT(*)
+        FROM borrow br
+        INNER JOIN book b ON br.book_id = b.id
+        INNER JOIN user u ON br.user_id = u.id
+        <include refid="Query_Where"/>
+    </select>
+
+    <!-- selectByIdForUpdate：归还或续借事务内锁定借阅行，防止并发重复处理。 -->
+    <select id="selectByIdForUpdate" resultType="com.library.entity.BorrowRecord">
+        SELECT id, book_id, user_id, borrow_time, due_time, return_time,
+               renew_count, status, remark, create_time, update_time
+        FROM borrow
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <!-- selectDetailById：读取指定借阅的读者、图书和实时逾期详情。 -->
+    <select id="selectDetailById" resultType="com.library.entity.BorrowRecord">
+        SELECT <include refid="Detail_Column_List"/>
+        FROM borrow br
+        INNER JOIN book b ON br.book_id = b.id
+        INNER JOIN user u ON br.user_id = u.id
+        WHERE br.id = #{id}
+    </select>
+
+    <!-- countActiveByUserId：统计读者未归还记录数，用于借出上限校验。 -->
+    <select id="countActiveByUserId" resultType="int">
+        SELECT COUNT(*)
+        FROM borrow
+        WHERE user_id = #{userId}
+          AND return_time IS NULL
+          AND status IN ('借阅中', '已逾期')
+    </select>
+
+    <!-- insert：创建初始借阅中记录，续借次数从零开始。 -->
+    <insert id="insert" parameterType="com.library.entity.BorrowRecord"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO borrow (
+            book_id, user_id, borrow_time, due_time, return_time,
+            renew_count, status, remark
+        ) VALUES (
+            #{bookId}, #{userId}, #{borrowTime}, #{dueTime}, NULL,
+            0, '借阅中', #{remark}
+        )
+    </insert>
+
+    <!-- markReturned：仅更新仍在借且未归还的记录，避免重复归还覆盖时间。 -->
+    <update id="markReturned">
+        UPDATE borrow
+        SET return_time = #{returnTime},
+            status = '已归还',
+            update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id}
+          AND return_time IS NULL
+          AND status IN ('借阅中', '已逾期')
+    </update>
+
+    <!-- renew：仅对借阅中且续借次数未达上限的记录延长应还时间。 -->
+    <update id="renew">
+        UPDATE borrow
+        SET due_time = #{dueTime},
+            renew_count = renew_count + 1,
+            update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id}
+          AND return_time IS NULL
+          AND status = '借阅中'
+          AND renew_count &lt; 3
+    </update>
+</mapper>

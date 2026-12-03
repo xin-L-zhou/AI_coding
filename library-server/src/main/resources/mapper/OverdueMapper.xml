@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.library.mapper.OverdueMapper">
+    <!-- 逾期持久化：操作borrow、overdue_handle_record和overdue_notification并关联读者、图书；PENDING按当前自然日实时计算，PROCESSED读取处理快照，读者范围强制限制本人。 -->
+
+    <!-- Detail_Column_List：供selectPage和selectPendingByBorrowId返回逾期及处理快照字段。 -->
+    <sql id="Detail_Column_List">
+        br.id AS borrow_id, br.user_id, u.real_name AS reader_name, u.username,
+        br.book_id, b.book_name, b.isbn, br.borrow_time, br.return_time,
+        CASE WHEN h.id IS NULL THEN br.due_time ELSE h.original_due_time END AS due_time,
+        CASE WHEN h.id IS NULL THEN DATEDIFF(CURDATE(), DATE(br.due_time))
+             ELSE h.overdue_days END AS overdue_days,
+        CASE WHEN h.id IS NULL THEN 'PENDING' ELSE 'PROCESSED' END AS process_status,
+        h.handle_type, h.remark AS handle_remark, h.handle_time,
+        n.id IS NOT NULL AS notified, n.notify_time AS notification_time
+    </sql>
+
+    <!-- Detail_From_Join：供逾期清单和单条逾期记录查询共用表关联。 -->
+    <sql id="Detail_From_Join">
+        FROM borrow br
+        INNER JOIN book b ON br.book_id = b.id
+        INNER JOIN user u ON br.user_id = u.id
+        LEFT JOIN overdue_handle_record h ON h.borrow_id = br.id
+        LEFT JOIN overdue_notification n ON n.borrow_id = br.id
+    </sql>
+
+    <!-- Query_Where：供selectPage和countRecords统一处理状态、读者及逾期天数条件。 -->
+    <sql id="Query_Where">
+        <where>
+            <choose>
+                <!-- PROCESSED：查询已经生成处理快照的记录。 -->
+                <when test="query.processStatus == 'PROCESSED'">
+                    AND h.id IS NOT NULL
+                </when>
+                <!-- PENDING：仅计算尚未归还、仍在借且应还日期早于今天的记录。 -->
+                <otherwise>
+                    AND h.id IS NULL
+                    AND br.return_time IS NULL
+                    AND br.status = '借阅中'
+                    AND DATE(br.due_time) &lt; CURDATE()
+                </otherwise>
+            </choose>
+            <!-- 指定读者时限制数据范围，读者本人查询由Service强制传入自身ID。 -->
+            <if test="query.userId != null">
+                AND br.user_id = #{query.userId}
+            </if>
+            <!-- 设置最小逾期天数时过滤低于下限的记录。 -->
+            <if test="query.minOverdueDays != null">
+                AND CASE WHEN h.id IS NULL THEN DATEDIFF(CURDATE(), DATE(br.due_time))
+                         ELSE h.overdue_days END &gt;= #{query.minOverdueDays}
+            </if>
+            <!-- 设置最大逾期天数时过滤高于上限的记录。 -->
+            <if test="query.maxOverdueDays != null">
+                AND CASE WHEN h.id IS NULL THEN DATEDIFF(CURDATE(), DATE(br.due_time))
+                         ELSE h.overdue_days END &lt;= #{query.maxOverdueDays}
+            </if>
+        </where>
+    </sql>
+
+    <!-- selectPage：按逾期天数倒序分页查询待处理或已处理清单。 -->
+    <select id="selectPage" resultType="com.library.dto.OverdueItem">
+        SELECT <include refid="Detail_Column_List"/>
+        <include refid="Detail_From_Join"/>
+        <include refid="Query_Where"/>
+        ORDER BY overdue_days DESC, br.id DESC
+        LIMIT #{query.offset}, #{query.pageSize}
+    </select>
+
+    <!-- countRecords：使用与selectPage相同的条件统计记录总数。 -->
+    <select id="countRecords" resultType="long">
+        SELECT COUNT(*)
+        <include refid="Detail_From_Join"/>
+        <include refid="Query_Where"/>
+    </select>
+
+    <!-- selectPendingByBorrowId：读取指定借阅的实时逾期记录，供处理前校验。 -->
+    <select id="selectPendingByBorrowId" resultType="com.library.dto.OverdueItem">
+        SELECT <include refid="Detail_Column_List"/>
+        <include refid="Detail_From_Join"/>
+        WHERE br.id = #{borrowId}
+          AND h.id IS NULL
+          AND br.return_time IS NULL
+          AND br.status = '借阅中'
+          AND DATE(br.due_time) &lt; CURDATE()
+        LIMIT 1
+    </select>
+
+    <!-- insertHandleRecord：保存归还或续借时的逾期天数、原应还日期和操作快照。 -->
+    <insert id="insertHandleRecord" parameterType="com.library.dto.OverdueHandleRecord"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO overdue_handle_record (
+            borrow_id, operator_id, handle_type, overdue_days,
+            remark, original_due_time, new_due_time, handle_time
+        ) VALUES (
+            #{borrowId}, #{operatorId}, #{handleType}, #{overdueDays},
+            #{remark}, #{originalDueTime}, #{newDueTime}, #{handleTime}
+        )
+    </insert>
+
+    <!-- Notification_Column_List：供通知单查和分页查询返回接收人、图书及通知内容。 -->
+    <sql id="Notification_Column_List">
+        n.id, n.borrow_id, n.recipient_id, recipient.real_name AS recipient_name,
+        recipient.username, n.sender_id, b.book_name, n.content,
+        n.send_method, n.notify_time
+    </sql>
+
+    <!-- Notification_From_Join：供通知查询关联接收人、原借阅和图书。 -->
+    <sql id="Notification_From_Join">
+        FROM overdue_notification n
+        INNER JOIN user recipient ON n.recipient_id = recipient.id
+        INNER JOIN borrow br ON n.borrow_id = br.id
+        INNER JOIN book b ON br.book_id = b.id
+    </sql>
+
+    <!-- selectNotificationByBorrowId：查询借阅是否已有通知，避免重复发送。 -->
+    <select id="selectNotificationByBorrowId" resultType="com.library.dto.OverdueNotification">
+        SELECT <include refid="Notification_Column_List"/>
+        <include refid="Notification_From_Join"/>
+        WHERE n.borrow_id = #{borrowId}
+        LIMIT 1
+    </select>
+
+    <!-- insertNotification：保存面向读者的站内逾期通知。 -->
+    <insert id="insertNotification" parameterType="com.library.dto.OverdueNotification"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO overdue_notification (
+            borrow_id, recipient_id, sender_id, content, send_method, notify_time
+        ) VALUES (
+            #{borrowId}, #{recipientId}, #{senderId}, #{content}, #{sendMethod}, #{notifyTime}
+        )
+    </insert>
+
+    <!-- countNotifications：统计管理员全部通知或读者本人的通知数量。 -->
+    <select id="countNotifications" resultType="long">
+        SELECT COUNT(*)
+        FROM overdue_notification n
+        <!-- 读者查询必须传接收人ID，管理员查询全部时允许为空。 -->
+        <if test="recipientId != null">
+            WHERE n.recipient_id = #{recipientId}
+        </if>
+    </select>
+
+    <!-- selectNotificationPage：按通知时间倒序分页查询权限范围内通知。 -->
+    <select id="selectNotificationPage" resultType="com.library.dto.OverdueNotification">
+        SELECT <include refid="Notification_Column_List"/>
+        <include refid="Notification_From_Join"/>
+        <!-- 指定接收人时限制本人通知，空值仅用于管理员全量查询。 -->
+        <if test="recipientId != null">
+            WHERE n.recipient_id = #{recipientId}
+        </if>
+        ORDER BY n.notify_time DESC, n.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+</mapper>

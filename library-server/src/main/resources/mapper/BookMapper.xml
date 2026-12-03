@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.library.mapper.BookMapper">
+    <!-- 图书与库存持久化：操作book、book_stock_record和category表；动态条件统一使用#{}参数绑定，库存更新由Service事务保证一致性。 -->
+
+    <!-- 公共图书字段片段：供selectPage、selectById和selectAvailableBooks复用，并联表返回分类名称。 -->
+    <sql id="Base_Column_List">
+        b.id, b.category_id, b.book_name, b.author, b.isbn, b.publisher, b.publish_date, b.price,
+        b.total_quantity, b.available_quantity, b.location, b.status, b.create_time, b.update_time,
+        c.category_name AS category_name
+    </sql>
+
+    <!-- 公共查询条件片段：供selectPage和countBooks复用，保证分页列表与总数使用相同筛选条件。 -->
+    <sql id="Query_Where">
+        <where>
+            <!-- 书名非空时按书名模糊检索。 -->
+            <if test="query.bookName != null and query.bookName != ''">
+                AND b.book_name LIKE CONCAT('%', #{query.bookName}, '%')
+            </if>
+            <!-- 作者非空时按作者模糊检索。 -->
+            <if test="query.author != null and query.author != ''">
+                AND b.author LIKE CONCAT('%', #{query.author}, '%')
+            </if>
+            <!-- ISBN非空时精确匹配，避免相同编号图书混淆。 -->
+            <if test="query.isbn != null and query.isbn != ''">
+                AND b.isbn = #{query.isbn}
+            </if>
+            <!-- 已选择分类时仅查询该分类下的图书。 -->
+            <if test="query.categoryId != null">
+                AND b.category_id = #{query.categoryId}
+            </if>
+            <!-- 已选择状态时按上下架状态筛选。 -->
+            <if test="query.status != null">
+                AND b.status = #{query.status}
+            </if>
+        </where>
+    </sql>
+
+    <!-- selectPage：按组合条件分页查询图书，并返回图书关联的分类名称。 -->
+    <select id="selectPage" resultType="com.library.entity.Book">
+        SELECT <include refid="Base_Column_List"/>
+        FROM book b
+        LEFT JOIN category c ON b.category_id = c.id
+        <include refid="Query_Where"/>
+        ORDER BY b.id
+        LIMIT #{query.offset}, #{query.pageSize}
+    </select>
+
+    <!-- countBooks：统计与分页查询相同条件下的图书总数。 -->
+    <select id="countBooks" resultType="long">
+        SELECT COUNT(*)
+        FROM book b
+        <include refid="Query_Where"/>
+    </select>
+
+    <!-- selectById：查询单本图书详情及其分类名称。 -->
+    <select id="selectById" resultType="com.library.entity.Book">
+        SELECT <include refid="Base_Column_List"/>
+        FROM book b
+        LEFT JOIN category c ON b.category_id = c.id
+        WHERE b.id = #{id}
+    </select>
+
+    <!-- selectByIdForUpdate：查询库存时锁定图书记录，防止并发借阅或归还造成库存覆盖。 -->
+    <select id="selectByIdForUpdate" resultType="com.library.entity.Book">
+        SELECT id, status, total_quantity, available_quantity
+        FROM book
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <!-- selectAvailableBooks：查询已上架且仍有可借库存的图书选项。 -->
+    <select id="selectAvailableBooks" resultType="com.library.entity.Book">
+        SELECT <include refid="Base_Column_List"/>
+        FROM book b
+        LEFT JOIN category c ON b.category_id = c.id
+        WHERE b.status = 1 AND b.available_quantity > 0
+        ORDER BY b.book_name, b.id
+    </select>
+
+    <!-- decreaseAvailableQuantity：借出时原子扣减一本可借库存，上架和库存条件避免超借。 -->
+    <update id="decreaseAvailableQuantity">
+        UPDATE book
+        SET available_quantity = available_quantity - 1, update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id} AND status = 1 AND available_quantity > 0
+    </update>
+
+    <!-- increaseAvailableQuantity：归还时恢复一本可借库存，并限制其不超过总库存。 -->
+    <update id="increaseAvailableQuantity">
+        UPDATE book
+        SET available_quantity = available_quantity + 1, update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id} AND available_quantity &lt; total_quantity
+    </update>
+
+    <!-- insert：新增图书并回显主键，总库存和可借库存由Service按业务规则初始化。 -->
+    <insert id="insert" parameterType="com.library.entity.Book"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO book (
+            category_id, book_name, author, isbn, publisher, publish_date, price,
+            total_quantity, available_quantity, location, status
+        ) VALUES (
+            #{categoryId}, #{bookName}, #{author}, #{isbn}, #{publisher}, #{publishDate}, #{price},
+            #{totalQuantity}, #{availableQuantity}, #{location}, #{status}
+        )
+    </insert>
+
+    <!-- update：更新图书基础资料，不直接修改库存和上下架状态，避免绕过对应业务流程。 -->
+    <update id="update" parameterType="com.library.entity.Book">
+        UPDATE book
+        SET category_id = #{categoryId},
+            book_name = #{bookName},
+            author = #{author},
+            isbn = #{isbn},
+            publisher = #{publisher},
+            publish_date = #{publishDate},
+            price = #{price},
+            location = #{location},
+            update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id}
+    </update>
+
+    <!-- deleteById：按主键删除图书；删除前是否存在关联数据由Service校验。 -->
+    <delete id="deleteById">
+        DELETE FROM book WHERE id = #{id}
+    </delete>
+
+    <!-- countByIsbn：统计相同ISBN的图书数量，用于新增和编辑时的唯一性校验。 -->
+    <select id="countByIsbn" resultType="int">
+        SELECT COUNT(*)
+        FROM book
+        WHERE isbn = #{isbn}
+        <!-- 编辑场景传入excludeId，排除当前图书，避免将自身判定为重复。 -->
+        <if test="excludeId != null">
+            AND id != #{excludeId}
+        </if>
+    </select>
+
+    <!-- countCategoryById：统计指定分类是否存在，用于保存图书前校验分类有效性。 -->
+    <select id="countCategoryById" resultType="int">
+        SELECT COUNT(*) FROM category WHERE id = #{categoryId}
+    </select>
+
+    <!-- countUnreturnedByBookId：统计图书尚未归还的借阅中或已逾期记录，用于删除和库存调整前校验。 -->
+    <select id="countUnreturnedByBookId" resultType="int">
+        SELECT COUNT(*)
+        FROM borrow
+        WHERE book_id = #{bookId}
+          AND return_time IS NULL
+          AND status IN ('借阅中', '已逾期')
+    </select>
+
+    <!-- countBorrowHistoryByBookId：统计图书全部借阅历史，用于判断是否允许删除。 -->
+    <select id="countBorrowHistoryByBookId" resultType="int">
+        SELECT COUNT(*) FROM borrow WHERE book_id = #{bookId}
+    </select>
+
+    <!-- countStockRecordsByBookId：统计图书库存流水，用于删除前保留库存审计记录。 -->
+    <select id="countStockRecordsByBookId" resultType="int">
+        SELECT COUNT(*) FROM book_stock_record WHERE book_id = #{bookId}
+    </select>
+
+    <!-- updateStatus：更新图书上下架状态并记录修改时间。 -->
+    <update id="updateStatus">
+        UPDATE book
+        SET status = #{status}, update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id}
+    </update>
+
+    <!-- updateStock：保存Service计算后的总库存和可借库存，并记录修改时间。 -->
+    <update id="updateStock">
+        UPDATE book
+        SET total_quantity = #{totalQuantity},
+            available_quantity = #{availableQuantity},
+            update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id}
+    </update>
+
+    <!-- insertStockRecord：写入库存调整前后快照和操作人信息，保留库存变更审计轨迹。 -->
+    <insert id="insertStockRecord" parameterType="com.library.entity.BookStockRecord"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO book_stock_record (
+            book_id, change_type, quantity,
+            before_total_quantity, after_total_quantity,
+            before_available_quantity, after_available_quantity,
+            reason, operator_id, operator_name, operate_time
+        ) VALUES (
+            #{bookId}, #{changeType}, #{quantity},
+            #{beforeTotalQuantity}, #{afterTotalQuantity},
+            #{beforeAvailableQuantity}, #{afterAvailableQuantity},
+            #{reason}, #{operatorId}, #{operatorName}, #{operateTime}
+        )
+    </insert>
+
+    <!-- selectCategoryOptions：按排序号查询分类下拉选项，仅返回选项所需字段。 -->
+    <select id="selectCategoryOptions" resultType="com.library.dto.CategoryOption">
+        SELECT id, category_name
+        FROM category
+        ORDER BY sort_no, id
+    </select>
+</mapper>
